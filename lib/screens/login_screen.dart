@@ -38,20 +38,49 @@ class _LoginScreenState extends State<LoginScreen> {
         email: _emailController.text.trim(),
         password: _passwordController.text.trim(),
       );
+      // Login successful - AuthWrapper will automatically navigate to HomeScreen
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Login successful!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
     } on FirebaseAuthException catch (e) {
       String message = 'An error occurred';
       if (e.code == 'user-not-found') {
         message = 'No user found for that email.';
       } else if (e.code == 'wrong-password') {
         message = 'Wrong password provided.';
+      } else if (e.code == 'invalid-email') {
+        message = 'Invalid email address.';
+      } else if (e.code == 'user-disabled') {
+        message = 'This user account has been disabled.';
+      } else if (e.code == 'too-many-requests') {
+        message = 'Too many failed login attempts. Please try again later.';
+      } else if (e.code == 'operation-not-allowed') {
+        message = 'Email/password accounts are not enabled.';
+      } else {
+        // Show the actual error message from Firebase
+        message = e.message ?? 'Login failed: ${e.code}';
       }
+      debugPrint('Login error: ${e.code} - ${e.message}');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(message), backgroundColor: Colors.red),
         );
       }
     } catch (e) {
-      debugPrint(e.toString());
+      debugPrint('Unexpected login error: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('An unexpected error occurred: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
     }
 
     if (mounted) {
@@ -119,7 +148,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   onPressed: _login,
                   child: _isLoading
                       ? const CircularProgressIndicator(
-                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                          valueColor:
+                              AlwaysStoppedAnimation<Color>(Colors.white),
                         )
                       : const Text('Login'),
                 ),
@@ -142,6 +172,3 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 }
-
-
-

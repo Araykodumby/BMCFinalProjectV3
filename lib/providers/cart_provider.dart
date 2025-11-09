@@ -2,17 +2,20 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:ecommerce_app/utils/stock_notification_helper.dart';
 
 class CartItem {
   final String id;
   final String name;
   final double price;
+  final String imageUrl;
   int quantity;
 
   CartItem({
     required this.id,
     required this.name,
     required this.price,
+    required this.imageUrl,
     this.quantity = 1,
   });
 
@@ -22,6 +25,7 @@ class CartItem {
       'id': id,
       'name': name,
       'price': price,
+      'imageUrl': imageUrl,
       'quantity': quantity,
     };
   }
@@ -32,6 +36,7 @@ class CartItem {
       id: json['id'] as String,
       name: json['name'] as String,
       price: (json['price'] as num).toDouble(),
+      imageUrl: json['imageUrl'] as String? ?? '',
       quantity: json['quantity'] as int,
     );
   }
@@ -164,7 +169,8 @@ class CartProvider with ChangeNotifier {
     }
   }
 
-  void addItem(String id, String name, double price, int quantity) {
+  void addItem(String id, String name, double price, int quantity,
+      {String imageUrl = ''}) {
     // 3. Check if the item is already in the cart
     var index = _items.indexWhere((item) => item.id == id);
     if (index != -1) {
@@ -176,6 +182,7 @@ class CartProvider with ChangeNotifier {
         id: id,
         name: name,
         price: price,
+        imageUrl: imageUrl,
         quantity: quantity, // Use the quantity from the parameter
       ));
     }
@@ -209,7 +216,7 @@ class CartProvider with ChangeNotifier {
       final int count = itemCount;
 
       // 2. Update the data we save to Firestore
-      await _firestore.collection('orders').add({
+      final orderDocRef = await _firestore.collection('orders').add({
         'userId': _userId,
         'items': cartData, // Our list of item maps
         'subtotal': sub, // 3. ADD THIS
@@ -219,6 +226,54 @@ class CartProvider with ChangeNotifier {
         'status': 'Pending', // 6. IMPORTANT: For admin verification
         'createdAt': FieldValue.serverTimestamp(), // For sorting
       });
+
+      // Create a notification for the user when order is placed
+      await _firestore.collection('notifications').add({
+        'userId': _userId!,
+        'title': 'Order Placed',
+        'body':
+            'Your order has been placed successfully. Order ID: ${orderDocRef.id.substring(0, 8)}...',
+        'orderId': orderDocRef.id,
+        'type': 'order_placed',
+        'createdAt': FieldValue.serverTimestamp(),
+        'isRead': false,
+      });
+
+      // 3. Update stock for each product in the order
+      final batch = _firestore.batch();
+      for (var item in _items) {
+        final productRef = _firestore.collection('products').doc(item.id);
+
+        // Get current product data to check stock before updating
+        final productDoc = await productRef.get();
+        if (productDoc.exists) {
+          final productData = productDoc.data() as Map<String, dynamic>;
+          final currentStock = productData['stock'] as int? ?? 0;
+          final newStock = currentStock - item.quantity;
+          final productName =
+              productData['name'] as String? ?? 'Unknown Product';
+
+          // Update stock
+          batch.update(productRef, {
+            'stock': FieldValue.increment(-item.quantity),
+          });
+
+          // If stock goes to 0 or below, notify admin
+          if (newStock <= 0 && currentStock > 0) {
+            // Stock just went out, notify admin
+            await notifyAdminOutOfStock(
+              productId: item.id,
+              productName: productName,
+            );
+          }
+        } else {
+          // Product doesn't exist, just update (will fail gracefully)
+        batch.update(productRef, {
+          'stock': FieldValue.increment(-item.quantity),
+        });
+        }
+      }
+      await batch.commit();
       // --- END OF CHANGE ---
 
       // 7. Note: We DO NOT clear the cart here.

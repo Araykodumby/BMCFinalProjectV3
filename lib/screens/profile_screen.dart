@@ -82,10 +82,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   // 6. This is the "Logout" logic
+  // 1. --- THIS IS THE LOGOUT BUTTON FIX ---
   Future<void> _signOut() async {
-    // This will be heard by the AuthWrapper, which will
-    // automatically navigate the user to the LoginScreen.
+    // 2. Get the Navigator *before* the async call
+    //    (This avoids a "don't use BuildContext" warning)
+    final navigator = Navigator.of(context);
+    
+    // 3. This is your existing code
     await _auth.signOut();
+    
+    // 4. --- THIS IS THE FIX ---
+    //    After signing out, pop all screens until we are
+    //    back at the very first screen (which is our AuthWrapper).
+    //    The AuthWrapper will then correctly show the LoginScreen.
+    navigator.popUntil((route) => route.isFirst);
   }
 
   @override

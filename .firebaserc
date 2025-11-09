@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "firebase deploy --only firestore:indexes": "flutterdemo-caf50"
+  },
+  "targets": {},
+  "etags": {}
+}

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:ecommerce_app/screens/admin_order_screen.dart';
+import 'package:ecommerce_app/screens/admin_chat_list_screen.dart';
+import 'package:ecommerce_app/utils/stock_notification_helper.dart';
 
 class AdminPanelScreen extends StatefulWidget {
   const AdminPanelScreen({super.key});
@@ -16,6 +18,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
   final TextEditingController _priceController = TextEditingController();
+  final TextEditingController _stockController = TextEditingController();
   final TextEditingController _imageUrlController = TextEditingController();
 
   // Edit controllers
@@ -23,6 +26,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
   final TextEditingController _editDescriptionController =
       TextEditingController();
   final TextEditingController _editPriceController = TextEditingController();
+  final TextEditingController _editStockController = TextEditingController();
   final TextEditingController _editImageUrlController = TextEditingController();
 
   bool _isLoading = false;
@@ -41,10 +45,12 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
     _nameController.dispose();
     _descriptionController.dispose();
     _priceController.dispose();
+    _stockController.dispose();
     _imageUrlController.dispose();
     _editNameController.dispose();
     _editDescriptionController.dispose();
     _editPriceController.dispose();
+    _editStockController.dispose();
     _editImageUrlController.dispose();
     super.dispose();
   }
@@ -62,6 +68,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
         'name': _nameController.text.trim(),
         'description': _descriptionController.text.trim(),
         'price': double.tryParse(_priceController.text.trim()) ?? 0.0,
+        'stock': int.tryParse(_stockController.text.trim()) ?? 0,
         'imageUrl': imageUrl,
         'createdAt': FieldValue.serverTimestamp(),
       });
@@ -73,6 +80,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
       _nameController.clear();
       _descriptionController.clear();
       _priceController.clear();
+      _stockController.clear();
       _imageUrlController.clear();
     } catch (e) {
       if (!mounted) return;
@@ -132,6 +140,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
       _editNameController.text = data['name'] as String? ?? '';
       _editDescriptionController.text = data['description'] as String? ?? '';
       _editPriceController.text = (data['price'] as num?)?.toString() ?? '';
+      _editStockController.text = (data['stock'] as num?)?.toString() ?? '0';
       _editImageUrlController.text = data['imageUrl'] as String? ?? '';
     });
     _tabController.animateTo(0);
@@ -148,6 +157,22 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
     });
 
     try {
+      // Get current product data to check stock before updating
+      final productDoc = await _firestore
+          .collection('products')
+          .doc(_editingProductId)
+          .get();
+      
+      final currentStock = productDoc.exists && productDoc.data() != null
+          ? (productDoc.data()!['stock'] as int? ?? 0)
+          : 0;
+      final newStock = int.tryParse(_editStockController.text.trim()) ?? 0;
+      final productName = _editNameController.text.trim().isNotEmpty
+          ? _editNameController.text.trim()
+          : (productDoc.exists && productDoc.data() != null
+              ? (productDoc.data()!['name'] as String? ?? 'Unknown Product')
+              : 'Unknown Product');
+      
       await _firestore
           .collection('products')
           .doc(_editingProductId)
@@ -155,9 +180,19 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
         'name': _editNameController.text.trim(),
         'description': _editDescriptionController.text.trim(),
         'price': double.tryParse(_editPriceController.text.trim()) ?? 0.0,
+        'stock': newStock,
         'imageUrl': _editImageUrlController.text.trim(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
+      
+      // If stock goes to 0 and it was previously > 0, notify admin
+      if (newStock <= 0 && currentStock > 0 && _editingProductId != null) {
+        await notifyAdminOutOfStock(
+          productId: _editingProductId!,
+          productName: productName,
+        );
+      }
+      
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Product updated successfully!')),
@@ -169,6 +204,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
       _editNameController.clear();
       _editDescriptionController.clear();
       _editPriceController.clear();
+      _editStockController.clear();
       _editImageUrlController.clear();
     } catch (e) {
       if (!mounted) return;
@@ -191,6 +227,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
     _editNameController.clear();
     _editDescriptionController.clear();
     _editPriceController.clear();
+    _editStockController.clear();
     _editImageUrlController.clear();
     _formKey.currentState?.reset();
   }
@@ -221,6 +258,26 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
                 );
               },
             ),
+            // 3. --- ADD THIS NEW BUTTON ---
+            const SizedBox(height: 10),
+            ElevatedButton.icon(
+              icon: const Icon(Icons.chat_bubble_outline),
+              label: const Text('View User Chats'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.blue[700],
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                textStyle: const TextStyle(fontSize: 16),
+              ),
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => const AdminChatListScreen(),
+                  ),
+                );
+              },
+            ),
+            // --- END OF NEW BUTTON ---
             const Divider(height: 30, thickness: 1),
             const Text(
               'Add New Product',
@@ -314,6 +371,29 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
                       return null;
                     },
                   ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller:
+                        isEditing ? _editStockController : _stockController,
+                    decoration: const InputDecoration(
+                      labelText: 'Stock',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.number,
+                    validator: (String? value) {
+                      if (value == null || value.isEmpty) {
+                        return 'Please enter stock quantity';
+                      }
+                      if (int.tryParse(value) == null) {
+                        return 'Please enter a valid number';
+                      }
+                      final stock = int.tryParse(value) ?? 0;
+                      if (stock < 0) {
+                        return 'Stock cannot be negative';
+                      }
+                      return null;
+                    },
+                  ),
                   const SizedBox(height: 20),
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(
@@ -403,6 +483,17 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
                         fontWeight: FontWeight.bold,
                         color: Colors.green,
                         fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Stock: ${productData['stock'] as int? ?? 0}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w500,
+                        color: (productData['stock'] as int? ?? 0) > 0 
+                            ? Colors.blue 
+                            : Colors.red,
+                        fontSize: 14,
                       ),
                     ),
                   ],
